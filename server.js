@@ -345,6 +345,10 @@ app.post('/api/auth/signup', async (req, res) => {
       return res.status(400).json({ error: 'Email already registered' })
     }
 
+    if (!phone || !/^\d{10}$/.test(phone)) {
+      return res.status(400).json({ error: 'Phone number must be exactly 10 digits' })
+    }
+
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10)
 
@@ -422,8 +426,8 @@ app.post('/api/auth/forgot-password/verify', async (req, res) => {
     }
 
     console.log('✅ Identity verified for password reset:', user.name)
-    
-    res.json({ 
+
+    res.json({
       message: 'Identity verified',
       user_id: user._id,
       name: user.name
@@ -465,7 +469,7 @@ app.post('/api/auth/forgot-password/reset', async (req, res) => {
     }
 
     console.log('✅ User password reset successful for:', user.name)
-    
+
     res.json({ message: 'Password reset successful. You can now login with your new password.' })
   } catch (error) {
     console.error('User password reset error:', error)
@@ -486,34 +490,16 @@ app.get('/api/categories', async (req, res) => {
 // Workers Routes
 app.get('/api/workers', async (req, res) => {
   try {
-    const { category, availability, location } = req.query
+    const { category, availability } = req.query
     const filter = {}
 
     if (category) filter.category = category
     if (availability) filter.availability = availability
-    if (location) {
-      // Case-insensitive partial match for location
-      filter.location = { $regex: location, $options: 'i' }
-    }
 
     const workers = await Worker.find(filter).sort({ createdAt: -1 })
     res.json(workers)
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch workers' })
-  }
-})
-
-// Get all unique locations for filter dropdown
-app.get('/api/locations', async (req, res) => {
-  try {
-    const locations = await Worker.distinct('location')
-    // Filter out empty/null values and sort alphabetically
-    const validLocations = locations
-      .filter(loc => loc && loc.trim() !== '')
-      .sort((a, b) => a.localeCompare(b))
-    res.json(validLocations)
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch locations' })
   }
 })
 
@@ -540,6 +526,10 @@ app.post('/api/workers', async (req, res) => {
     if (!name || !phone || !category || !password) {
       console.log('❌ Missing required fields')
       return res.status(400).json({ error: 'Name, phone, password, and category are required' })
+    }
+
+    if (!/^\d{10}$/.test(phone)) {
+      return res.status(400).json({ error: 'Phone number must be exactly 10 digits' })
     }
 
     // Check if worker already exists with this phone
@@ -574,14 +564,22 @@ app.post('/api/workers', async (req, res) => {
     await worker.save()
     console.log('✅ Worker registered with ID:', worker._id)
 
+    // Check if category exists in Category collection, if not add it
+    const existingCategory = await Category.findOne({ name: category })
+    if (!existingCategory) {
+      const newCat = new Category({ name: category, icon: '✨', description: 'Custom user-added category' })
+      await newCat.save()
+      console.log('✅ New custom category created:', category)
+    }
+
     // Send welcome email if email provided
     if (email) {
       sendEmail(email, emailTemplates.workerSignup(name, category, phone))
     }
-    
+
     // Return worker data (without password)
-    res.status(201).json({ 
-      message: 'Worker registered successfully', 
+    res.status(201).json({
+      message: 'Worker registered successfully',
       worker: {
         id: worker._id,
         name: worker.name,
@@ -624,7 +622,7 @@ app.post('/api/workers/login', async (req, res) => {
 
     const validPassword = await bcrypt.compare(password, worker.password)
     console.log('🔐 Password comparison result:', validPassword)
-    
+
     if (!validPassword) {
       console.log('❌ Invalid password for phone:', phone)
       return res.status(401).json({ error: 'Invalid phone number or password' })
@@ -696,8 +694,8 @@ app.post('/api/workers/forgot-password/verify', async (req, res) => {
     }
 
     console.log('✅ Identity verified for password reset:', worker.name)
-    
-    res.json({ 
+
+    res.json({
       message: 'Identity verified',
       worker_id: worker._id,
       name: worker.name
@@ -739,7 +737,7 @@ app.post('/api/workers/forgot-password/reset', async (req, res) => {
     }
 
     console.log('✅ Password reset successful for:', worker.name)
-    
+
     res.json({ message: 'Password reset successful. You can now login with your new password.' })
   } catch (error) {
     console.error('Password reset error:', error)
@@ -836,6 +834,10 @@ app.post('/api/bookings', async (req, res) => {
   try {
     const { worker_id, user_id, customer_name, customer_phone, booking_date, booking_time, address, notes } = req.body
 
+    if (!customer_phone || !/^\d{10}$/.test(customer_phone)) {
+      return res.status(400).json({ error: 'Customer phone number must be exactly 10 digits' })
+    }
+
     const booking = new Booking({
       worker_id,
       user_id,
@@ -853,8 +855,8 @@ app.post('/api/bookings', async (req, res) => {
     const worker = await Worker.findByIdAndUpdate(worker_id, { availability: 'busy' }, { new: true })
 
     // Send email notifications
-    const formattedDate = new Date(booking_date).toLocaleDateString('en-IN', { 
-      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' 
+    const formattedDate = new Date(booking_date).toLocaleDateString('en-IN', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
     })
 
     // Email to customer if user_id is provided
@@ -862,11 +864,11 @@ app.post('/api/bookings', async (req, res) => {
       const user = await User.findById(user_id)
       if (user && user.email) {
         sendEmail(user.email, emailTemplates.bookingConfirmationUser(
-          user.name, 
-          worker.name, 
-          worker.category, 
-          formattedDate, 
-          booking_time, 
+          user.name,
+          worker.name,
+          worker.category,
+          formattedDate,
+          booking_time,
           address
         ))
       }
@@ -914,8 +916,8 @@ app.patch('/api/bookings/:id', async (req, res) => {
     if (booking.user_id) {
       const user = await User.findById(booking.user_id)
       if (user && user.email) {
-        const formattedDate = new Date(booking.booking_date).toLocaleDateString('en-IN', { 
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' 
+        const formattedDate = new Date(booking.booking_date).toLocaleDateString('en-IN', {
+          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
         })
         sendEmail(user.email, emailTemplates.bookingStatusUpdate(
           user.name,
@@ -955,8 +957,8 @@ app.get('/api/email/status', (req, res) => {
   const isConfigured = process.env.EMAIL_USER && process.env.EMAIL_USER !== 'your-email@gmail.com'
   res.json({
     configured: isConfigured,
-    message: isConfigured 
-      ? 'Email service is configured and ready' 
+    message: isConfigured
+      ? 'Email service is configured and ready'
       : 'Email service not configured. Set EMAIL_USER and EMAIL_PASS environment variables.'
   })
 })
@@ -972,7 +974,7 @@ app.post('/api/email/test', async (req, res) => {
 
     // Check if email is configured
     if (!process.env.EMAIL_USER || process.env.EMAIL_USER === 'your-email@gmail.com') {
-      return res.status(503).json({ 
+      return res.status(503).json({
         error: 'Email service not configured',
         instructions: {
           step1: 'Set EMAIL_USER environment variable to your Gmail address',
@@ -1010,7 +1012,7 @@ app.post('/api/email/test', async (req, res) => {
     }
 
     const result = await sendEmail(email, testTemplate)
-    
+
     if (result.success) {
       res.json({ message: 'Test email sent successfully! Check your inbox.' })
     } else {
@@ -1027,7 +1029,7 @@ const startServer = async () => {
   try {
     // Wait for MongoDB connection
     await mongoose.connection.asPromise()
-    
+
     // Seed categories
     await seedCategories()
 
@@ -1057,18 +1059,4 @@ const startServer = async () => {
   }
 }
 
-// For local development
-if (process.env.NODE_ENV !== 'production') {
-  startServer()
-} else {
-  // For Vercel - connect to MongoDB on cold start
-  mongoose.connect(MONGO_URI)
-    .then(() => {
-      console.log('✅ Connected to MongoDB')
-      seedCategories()
-    })
-    .catch(err => console.error('❌ MongoDB Connection Error:', err.message))
-}
-
-// Export for Vercel
-module.exports = app
+startServer()
